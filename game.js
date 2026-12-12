@@ -309,13 +309,14 @@ window.addEventListener('load', function () {
         window.setTimeout(() => this.muzzle.setAttribute('intensity', 0), 65);
       }
 
-      source.object3D.updateMatrixWorld(true);
-      const origin =
-        source === this.camera
-          ? source.object3D.getWorldPosition(new THREE.Vector3())
-          : this.muzzle.object3D.getWorldPosition(new THREE.Vector3());
+      const desktopCamera = source === this.camera ? this.camera.getObject3D('camera') || this.camera.object3D : null;
+      const aimObject = desktopCamera || source.object3D;
+      aimObject.updateMatrixWorld(true);
+      const origin = desktopCamera
+        ? desktopCamera.getWorldPosition(new THREE.Vector3())
+        : this.muzzle.object3D.getWorldPosition(new THREE.Vector3());
       const direction = new THREE.Vector3();
-      source.object3D.getWorldDirection(direction);
+      aimObject.getWorldDirection(direction);
 
       const raycaster = new THREE.Raycaster(origin, direction, 0, 40);
       const enemyHits = raycaster.intersectObject(this.killer.object3D, true);
