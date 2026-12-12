@@ -394,7 +394,7 @@
               this.currentTarget = (this.currentTarget + 1) % this.waypoints.length;
             } else if (dist > 0.05) {
               moveDir.normalize();
-              const speed = this.chasing ? 2.6 : 1.4;
+              const speed = this.chasing ? 0.7 : 0.4;
               killerPos.addScaledVector(moveDir, speed * dt);
               this.el.object3D.lookAt(targetPos.x, 0, targetPos.z);
             }
