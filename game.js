@@ -4,6 +4,7 @@ window.addEventListener('load', function () {
   const scene = document.querySelector('a-scene');
   const desktopLight = document.querySelector('#desktop-light');
   const desktopReticle = document.querySelector('#desktop-aim-reticle');
+  let flashlightIsOn = true;
 
   // VR-ba belépve kikapcsoljuk a laptopos fejfényt, hogy csak a kézi zseblámpa világítson
   scene.addEventListener('enter-vr', () => {
@@ -11,7 +12,7 @@ window.addEventListener('load', function () {
     if (desktopReticle) desktopReticle.setAttribute('visible', false);
   });
   scene.addEventListener('exit-vr', () => {
-    if (desktopLight) desktopLight.setAttribute('intensity', 2.5);
+    if (desktopLight) desktopLight.setAttribute('intensity', flashlightIsOn ? 16.0 : 0);
     if (desktopReticle) desktopReticle.setAttribute('visible', true);
   });
 
@@ -23,15 +24,18 @@ window.addEventListener('load', function () {
 
       const toggle = () => {
         this.isOn = !this.isOn;
-        if (this.vrLight) this.vrLight.setAttribute('intensity', this.isOn ? 10.0 : 0);
+        flashlightIsOn = this.isOn;
+        if (this.vrLight) this.vrLight.setAttribute('intensity', this.isOn ? 18.0 : 0);
         if (desktopLight && !scene.is('vr-mode')) {
-          desktopLight.setAttribute('intensity', this.isOn ? 8.0 : 0);
+          desktopLight.setAttribute('intensity', this.isOn ? 16.0 : 0);
         }
       };
 
       // VR kontroller gombok
       this.el.addEventListener('triggerdown', toggle);
       this.el.addEventListener('abuttondown', () => {
+        const dungeon = scene.components['dungeon-system'];
+        if (dungeon && dungeon.tryOpenNearest(this.el)) return;
         const candleSystem = scene.components['candle-system'];
         if (!candleSystem || !candleSystem.tryLightNearest(this.el)) toggle();
       });
@@ -47,15 +51,39 @@ window.addEventListener('load', function () {
   AFRAME.registerComponent('vr-movement', {
     init: function () {
       this.axis = [0, 0];
+      this.keys = new Set();
       this.head = document.querySelector('#player-head');
       const leftHand = document.querySelector('#left-hand');
       leftHand.addEventListener('thumbstickmoved', (evt) => {
         this.axis = [evt.detail.x, evt.detail.y];
       });
+      this.onKeyDown = (event) => {
+        const key = event.key.toLowerCase();
+        if (!['w', 'a', 's', 'd'].includes(key)) return;
+        this.keys.add(key);
+        event.preventDefault();
+      };
+      this.onKeyUp = (event) => this.keys.delete(event.key.toLowerCase());
+      this.onBlur = () => this.keys.clear();
+      window.addEventListener('keydown', this.onKeyDown);
+      window.addEventListener('keyup', this.onKeyUp);
+      window.addEventListener('blur', this.onBlur);
+    },
+    remove: function () {
+      window.removeEventListener('keydown', this.onKeyDown);
+      window.removeEventListener('keyup', this.onKeyUp);
+      window.removeEventListener('blur', this.onBlur);
     },
     tick: function (time, timeDelta) {
-      if (Math.abs(this.axis[0]) < 0.1 && Math.abs(this.axis[1]) < 0.1) return;
-      const dt = timeDelta / 1000;
+      let horizontal = this.axis[0] + (this.keys.has('a') ? 1 : 0) - (this.keys.has('d') ? 1 : 0);
+      let forward = this.axis[1] + (this.keys.has('w') ? 1 : 0) - (this.keys.has('s') ? 1 : 0);
+      if (Math.abs(horizontal) < 0.1 && Math.abs(forward) < 0.1) return;
+      const inputLength = Math.hypot(horizontal, forward);
+      if (inputLength > 1) {
+        horizontal /= inputLength;
+        forward /= inputLength;
+      }
+      const dt = Math.min(timeDelta / 1000, 0.05);
       const speed = 2.8;
 
       const direction = new THREE.Vector3();
@@ -64,9 +92,14 @@ window.addEventListener('load', function () {
       direction.normalize();
 
       const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
-
-      this.el.object3D.position.addScaledVector(direction, this.axis[1] * speed * dt);
-      this.el.object3D.position.addScaledVector(right, this.axis[0] * speed * dt);
+      const deltaX = (direction.x * forward + right.x * horizontal) * speed * dt;
+      const deltaZ = (direction.z * forward + right.z * horizontal) * speed * dt;
+      const world = this.el.sceneEl.components['dungeon-system'];
+      if (world) {
+        world.movePlayer(this.el.object3D.position, deltaX, deltaZ, 0.35);
+      } else {
+        this.el.object3D.position.add(new THREE.Vector3(deltaX, 0, deltaZ));
+      }
     },
   });
 
@@ -74,20 +107,24 @@ window.addEventListener('load', function () {
     init: function () {
       this.camera = document.querySelector('#player-head');
       this.leftHand = document.querySelector('#left-hand');
-      this.candles = Array.from(document.querySelectorAll('.candle'));
-      this.onLeftAction = () => this.tryLightNearest(this.leftHand);
+      this.onLeftAction = () => {
+        const dungeon = scene.components['dungeon-system'];
+        if (!dungeon || !dungeon.tryOpenNearest(this.leftHand)) this.tryLightNearest(this.leftHand);
+      };
       this.leftHand.addEventListener('xbuttondown', this.onLeftAction);
     },
     remove: function () {
       this.leftHand.removeEventListener('xbuttondown', this.onLeftAction);
     },
     tryLightNearest: function (holder) {
+      holder.object3D.updateMatrixWorld(true);
       const origin = holder.object3D.getWorldPosition(new THREE.Vector3());
       let nearest = null;
       let nearestDistance = 2.2;
 
-      this.candles.forEach((candle) => {
+      Array.from(document.querySelectorAll('.candle')).forEach((candle) => {
         if (candle.dataset.lit === 'true') return;
+        candle.object3D.updateMatrixWorld(true);
         const position = candle.object3D.getWorldPosition(new THREE.Vector3());
         const distance = origin.distanceTo(position);
         if (distance < nearestDistance) {
@@ -111,17 +148,25 @@ window.addEventListener('load', function () {
       this.holder = null;
       this.camera = document.querySelector('#player-head');
       this.rightHand = document.querySelector('#right-hand');
-      this.spawnStones(12);
+      this.onRoomCreated = (event) => this.spawnStone(event.detail.room);
+      this.el.addEventListener('dungeon-room-created', this.onRoomCreated);
+      const dungeon = scene.components['dungeon-system'];
+      if (dungeon && dungeon.currentRoom) this.spawnStone(dungeon.currentRoom);
 
       this.onKeyDown = (event) => {
         if (event.code !== 'KeyE' || event.repeat || scene.is('vr-mode')) return;
         event.preventDefault();
+        const dungeon = scene.components['dungeon-system'];
+        if (dungeon && dungeon.tryOpenNearest(this.camera)) return;
         const candleSystem = scene.components['candle-system'];
         if (candleSystem && candleSystem.tryLightNearest(this.camera)) return;
         if (this.heldStone) this.throwHeldStone();
         else this.pickUpNearest(this.camera, 2.7);
       };
-      this.onGrab = () => this.pickUpNearest(this.rightHand, 0.8);
+      this.onGrab = () => {
+        const dungeon = scene.components['dungeon-system'];
+        if (!dungeon || !dungeon.tryOpenNearest(this.rightHand)) this.pickUpNearest(this.rightHand, 0.8);
+      };
       this.onRelease = () => {
         if (this.holder === this.rightHand) this.throwHeldStone();
       };
@@ -134,48 +179,37 @@ window.addEventListener('load', function () {
     },
     remove: function () {
       window.removeEventListener('keydown', this.onKeyDown);
+      this.el.removeEventListener('dungeon-room-created', this.onRoomCreated);
       this.rightHand.removeEventListener('gripdown', this.onGrab);
       this.rightHand.removeEventListener('gripup', this.onRelease);
       this.rightHand.removeEventListener('pinchstarted', this.onGrab);
       this.rightHand.removeEventListener('pinchended', this.onRelease);
     },
-    spawnStones: function (count) {
-      const covers = [
-        { x: -2, z: -3, halfX: 1.6, halfZ: 0.9 },
-        { x: 3, z: -5, halfX: 0.9, halfZ: 1.5 },
-        { x: 0, z: -7, halfX: 2.0, halfZ: 0.9 },
-      ];
+    spawnStone: function (room) {
+      const dungeon = scene.components['dungeon-system'];
+      if (!dungeon || !room) return;
       const colors = ['#716b60', '#817a6e', '#5f625e', '#918777'];
-
-      for (let i = 0; i < count; i++) {
-        let position = null;
-        for (let attempt = 0; attempt < 100; attempt++) {
-          const x = Math.random() * 18 - 9;
-          const z = Math.random() * 18 - 9;
-          const nearStart = Math.hypot(x, z - 2) < 2.2;
-          const nearKiller = Math.hypot(x + 6, z + 8) < 2.2;
-          const insideCover = covers.some(
-            (cover) => Math.abs(x - cover.x) < cover.halfX + 0.45 && Math.abs(z - cover.z) < cover.halfZ + 0.45,
-          );
-          const crowded = this.stones.some(
-            (stone) => stone.el.object3D.position.distanceTo(new THREE.Vector3(x, 0, z)) < 1.1,
-          );
-          if (!nearStart && !nearKiller && !insideCover && !crowded) {
-            position = new THREE.Vector3(x, 0.17, z);
-            break;
-          }
+      const spot = dungeon.randomSpot(room, [], 0.7);
+      const position = new THREE.Vector3(spot.x, 0.17, spot.z);
+      const element = document.createElement('a-icosahedron');
+      element.setAttribute('radius', '0.17');
+      element.setAttribute('detail', '1');
+      element.setAttribute('color', colors[Math.floor(Math.random() * colors.length)]);
+      element.setAttribute('material', 'roughness: 1; metalness: 0');
+      element.setAttribute('position', `${position.x} ${position.y} ${position.z}`);
+      this.el.appendChild(element);
+      this.stones.push({ el: element, position, roomId: room.id, velocity: new THREE.Vector3(), flying: false });
+    },
+    keepRoomStones: function (roomId) {
+      this.stones = this.stones.filter((stone) => {
+        if (stone.roomId === roomId) return true;
+        stone.el.remove();
+        if (this.heldStone === stone) {
+          this.heldStone = null;
+          this.holder = null;
         }
-        if (!position) continue;
-
-        const element = document.createElement('a-icosahedron');
-        element.setAttribute('radius', '0.17');
-        element.setAttribute('detail', '1');
-        element.setAttribute('color', colors[Math.floor(Math.random() * colors.length)]);
-        element.setAttribute('material', 'roughness: 1; metalness: 0');
-        element.setAttribute('position', `${position.x} ${position.y} ${position.z}`);
-        this.el.appendChild(element);
-        this.stones.push({ el: element, velocity: new THREE.Vector3(), flying: false });
-      }
+        return false;
+      });
     },
     getWorldPosition: function (entity) {
       entity.object3D.updateMatrixWorld(true);
@@ -269,7 +303,6 @@ window.addEventListener('load', function () {
   AFRAME.registerComponent('weapon-system', {
     init: function () {
       this.camera = document.querySelector('#player-head');
-      this.killer = document.querySelector('#killer');
       this.weaponAim = document.querySelector('#weapon-aim');
       this.muzzle = document.querySelector('#weapon-muzzle-flash');
       this.audioContext = null;
@@ -298,7 +331,7 @@ window.addEventListener('load', function () {
       window.removeEventListener('keydown', this.onKeyDown);
     },
     fire: function (source) {
-      if (this.cooldown || !source || !this.killer) return;
+      if (this.cooldown || !source) return;
       this.cooldown = true;
       this.playShot();
       window.setTimeout(() => {
@@ -319,7 +352,11 @@ window.addEventListener('load', function () {
       aimObject.getWorldDirection(direction);
 
       const raycaster = new THREE.Raycaster(origin, direction, 0, 40);
-      const enemyHits = raycaster.intersectObject(this.killer.object3D, true);
+      const enemies = Array.from(document.querySelectorAll('.enemy'));
+      const enemyHits = raycaster.intersectObjects(
+        enemies.map((enemy) => enemy.object3D),
+        true,
+      );
       const covers = Array.from(document.querySelectorAll('.cover')).map((element) => element.object3D);
       const coverHits = raycaster.intersectObjects(covers, true);
       const enemyHit = enemyHits[0];
@@ -342,7 +379,9 @@ window.addEventListener('load', function () {
       window.setTimeout(() => tracer.remove(), 100);
 
       if (canHitEnemy) {
-        const enemyAI = this.killer.components['killer-ai'];
+        let enemyElement = enemyHit.object.el;
+        while (enemyElement && !enemyElement.classList.contains('enemy')) enemyElement = enemyElement.parentElement;
+        const enemyAI = enemyElement && enemyElement.components['killer-ai'];
         if (enemyAI) enemyAI.takeHit();
       }
     },
@@ -391,18 +430,22 @@ window.addEventListener('load', function () {
   // Gyilkos mesterséges intelligencia
   AFRAME.registerComponent('killer-ai', {
     init: function () {
+      const room = this.el.closest('.generated-room');
+      const minX = Number(room.dataset.minX);
+      const maxX = Number(room.dataset.maxX);
+      const minZ = Number(room.dataset.minZ);
+      const maxZ = Number(room.dataset.maxZ);
       this.waypoints = [
-        new THREE.Vector3(-6, 0, -8),
-        new THREE.Vector3(6, 0, -8),
-        new THREE.Vector3(6, 0, 2),
-        new THREE.Vector3(-6, 0, 2),
+        new THREE.Vector3(minX, 0, minZ),
+        new THREE.Vector3(maxX, 0, minZ),
+        new THREE.Vector3(maxX, 0, maxZ),
+        new THREE.Vector3(minX, 0, maxZ),
       ];
       this.currentTarget = 0;
       this.raycaster = new THREE.Raycaster();
       this.head = document.querySelector('#player-head');
       this.chasing = false;
       this.alive = true;
-      this.spawnPosition = new THREE.Vector3(-6, 0, -8);
       this.investigationTarget = null;
       this.investigationTime = 0;
       this.onRockLanded = (event) => {
@@ -414,23 +457,13 @@ window.addEventListener('load', function () {
     },
     remove: function () {
       this.el.sceneEl.removeEventListener('rock-landed', this.onRockLanded);
-      if (this.respawnTimer) window.clearTimeout(this.respawnTimer);
     },
     takeHit: function () {
       if (!this.alive) return;
       this.alive = false;
       this.investigationTarget = null;
       this.investigationTime = 0;
-      this.el.setAttribute('visible', false);
-      this.respawnTimer = window.setTimeout(() => {
-        this.el.object3D.position.copy(this.spawnPosition);
-        this.el.object3D.rotation.set(0, 0, 0);
-        this.currentTarget = 0;
-        this.chasing = false;
-        this.alive = true;
-        this.el.setAttribute('visible', true);
-        this.respawnTimer = null;
-      }, 3000);
+      this.el.remove();
     },
     tick: function (time, timeDelta) {
       if (!this.head || !this.alive) return;
@@ -467,7 +500,9 @@ window.addEventListener('load', function () {
       } else if (dist > 0.05) {
         moveDir.normalize();
         const speed = this.chasing ? 0.7 : 0.4;
-        killerPos.addScaledVector(moveDir, speed * dt);
+        const dungeon = this.el.sceneEl.components['dungeon-system'];
+        if (dungeon) dungeon.movePlayer(killerPos, moveDir.x * speed * dt, moveDir.z * speed * dt, 0.4);
+        else killerPos.addScaledVector(moveDir, speed * dt);
         this.el.object3D.lookAt(targetPos.x, 0, targetPos.z);
       }
 
@@ -478,8 +513,339 @@ window.addEventListener('load', function () {
     },
   });
 
-  const killer = document.querySelector('#killer');
-  if (killer) killer.setAttribute('killer-ai', '');
+  AFRAME.registerComponent('dungeon-system', {
+    init: function () {
+      this.root = document.querySelector('#generated-world');
+      this.rooms = [];
+      this.doors = [];
+      this.corridors = [];
+      this.colliders = [];
+      this.pendingTransition = null;
+      this.roomId = 0;
+      this.doorWidth = 2.4;
+      this.corridorLength = 6;
+      this.currentRoom = this.createRoom(0, this.randomInt(16, 22), this.randomInt(16, 22), ['north']);
+    },
+    randomInt: function (min, max) {
+      return Math.floor(Math.random() * (max - min + 1)) + min;
+    },
+    addCollider: function (x, z, width, depth) {
+      const collider = {
+        minX: x - width / 2,
+        maxX: x + width / 2,
+        minZ: z - depth / 2,
+        maxZ: z + depth / 2,
+      };
+      this.colliders.push(collider);
+      return collider;
+    },
+    addBox: function (parent, x, y, z, width, height, depth, color, solid = true) {
+      const box = document.createElement('a-box');
+      box.classList.add('cover');
+      box.setAttribute('position', `${x} ${y} ${z}`);
+      box.setAttribute('width', width);
+      box.setAttribute('height', height);
+      box.setAttribute('depth', depth);
+      box.setAttribute('color', color);
+      parent.appendChild(box);
+      if (solid) box.dataset.collider = String(this.addCollider(x, z, width, depth));
+      return box;
+    },
+    isBlocked: function (x, z, radius) {
+      return this.colliders.some((collider) => {
+        const nearestX = Math.max(collider.minX, Math.min(x, collider.maxX));
+        const nearestZ = Math.max(collider.minZ, Math.min(z, collider.maxZ));
+        return (x - nearestX) ** 2 + (z - nearestZ) ** 2 < radius ** 2;
+      });
+    },
+    movePlayer: function (position, deltaX, deltaZ, radius) {
+      const nextX = position.x + deltaX;
+      if (!this.isBlocked(nextX, position.z, radius)) position.x = nextX;
+      const nextZ = position.z + deltaZ;
+      if (!this.isBlocked(position.x, nextZ, radius)) position.z = nextZ;
+    },
+    cleanupPreviousRooms: function (transition) {
+      this.closeDoor(transition.sourceDoor);
+      this.rooms.forEach((room) => {
+        if (room !== transition.room) room.el.remove();
+      });
+      this.corridors.forEach((corridor) => corridor.el.remove());
+
+      const currentDoors = Object.values(transition.room.doors);
+      currentDoors.forEach((door) => {
+        door.connectedRoom = null;
+        door.corridor = null;
+      });
+      transition.room.connections = {};
+      this.rooms = [transition.room];
+      this.corridors = [];
+      this.doors = currentDoors;
+      const openDoorColliders = new Set(currentDoors.filter((door) => door.open).map((door) => door.collider));
+      this.colliders = transition.room.colliders.filter((collider) => !openDoorColliders.has(collider));
+      this.currentRoom = transition.room;
+      this.pendingTransition = null;
+
+      const rockSystem = this.el.components['rock-system'];
+      if (rockSystem) rockSystem.keepRoomStones(transition.room.id);
+    },
+    closeDoor: function (door) {
+      if (!door || !door.open) return;
+      door.open = false;
+      if (!this.colliders.includes(door.collider)) this.colliders.push(door.collider);
+      door.pivot.removeAttribute('animation__open');
+      door.pivot.setAttribute('animation__close', {
+        property: 'rotation',
+        to: '0 0 0',
+        dur: 400,
+        easing: 'easeInCubic',
+      });
+    },
+    createRoom: function (centerZ, width, depth, doorSides = ['south', 'north']) {
+      const colliderStart = this.colliders.length;
+      const roomElement = document.createElement('a-entity');
+      roomElement.classList.add('generated-room');
+      roomElement.dataset.roomId = String(++this.roomId);
+      roomElement.dataset.minX = String(-width / 2 + 1.5);
+      roomElement.dataset.maxX = String(width / 2 - 1.5);
+      roomElement.dataset.minZ = String(centerZ - depth / 2 + 1.5);
+      roomElement.dataset.maxZ = String(centerZ + depth / 2 - 1.5);
+      this.root.appendChild(roomElement);
+
+      const room = {
+        id: this.roomId,
+        el: roomElement,
+        centerZ,
+        width,
+        depth,
+        doors: {},
+        connections: {},
+      };
+      const floor = document.createElement('a-plane');
+      floor.setAttribute('position', `0 0 ${centerZ}`);
+      floor.setAttribute('rotation', '-90 0 0');
+      floor.setAttribute('width', width);
+      floor.setAttribute('height', depth);
+      floor.setAttribute('color', '#222222');
+      roomElement.appendChild(floor);
+
+      const wallThickness = 0.3;
+      const wallHeight = 4;
+      this.addBox(roomElement, -width / 2, wallHeight / 2, centerZ, wallThickness, wallHeight, depth, '#181818');
+      this.addBox(roomElement, width / 2, wallHeight / 2, centerZ, wallThickness, wallHeight, depth, '#181818');
+
+      ['south', 'north'].forEach((side) => {
+        const wallZ = centerZ + (side === 'north' ? depth / 2 : -depth / 2);
+        if (!doorSides.includes(side)) {
+          this.addBox(roomElement, 0, wallHeight / 2, wallZ, width, wallHeight, wallThickness, '#181818');
+          return;
+        }
+        const segmentWidth = (width - this.doorWidth) / 2;
+        const segmentCenter = this.doorWidth / 2 + segmentWidth / 2;
+        this.addBox(
+          roomElement,
+          -segmentCenter,
+          wallHeight / 2,
+          wallZ,
+          segmentWidth,
+          wallHeight,
+          wallThickness,
+          '#181818',
+        );
+        this.addBox(
+          roomElement,
+          segmentCenter,
+          wallHeight / 2,
+          wallZ,
+          segmentWidth,
+          wallHeight,
+          wallThickness,
+          '#181818',
+        );
+        this.addBox(roomElement, 0, 3.5, wallZ, this.doorWidth, 1, wallThickness, '#181818');
+        room.doors[side] = this.createDoor(room, side, wallZ);
+      });
+
+      this.spawnRoomContents(room);
+      if (room.id > 1) this.spawnEnemy(room);
+      room.colliders = this.colliders.slice(colliderStart);
+      this.rooms.push(room);
+      this.el.emit('dungeon-room-created', { room }, false);
+      return room;
+    },
+    createDoor: function (room, side, wallZ) {
+      const pivot = document.createElement('a-entity');
+      pivot.setAttribute('position', `${-this.doorWidth / 2} 0 ${wallZ}`);
+      const leaf = document.createElement('a-box');
+      leaf.classList.add('cover');
+      leaf.setAttribute('position', `${this.doorWidth / 2} 1.4 0`);
+      leaf.setAttribute('width', this.doorWidth);
+      leaf.setAttribute('height', '2.8');
+      leaf.setAttribute('depth', '0.16');
+      leaf.setAttribute('color', '#39271b');
+      pivot.appendChild(leaf);
+      room.el.appendChild(pivot);
+
+      const door = {
+        room,
+        side,
+        pivot,
+        center: new THREE.Vector3(0, 1.3, wallZ),
+        collider: this.addCollider(0, wallZ, this.doorWidth, 0.3),
+        open: false,
+        connectedRoom: null,
+      };
+      this.doors.push(door);
+      return door;
+    },
+    createCorridor: function (startZ, endZ) {
+      const colliderStart = this.colliders.length;
+      const corridor = document.createElement('a-entity');
+      corridor.classList.add('generated-corridor');
+      this.root.appendChild(corridor);
+      const width = 4;
+      const length = Math.abs(endZ - startZ);
+      const centerZ = (startZ + endZ) / 2;
+      const floor = document.createElement('a-plane');
+      floor.setAttribute('position', `0 0 ${centerZ}`);
+      floor.setAttribute('rotation', '-90 0 0');
+      floor.setAttribute('width', width);
+      floor.setAttribute('height', length);
+      floor.setAttribute('color', '#191919');
+      corridor.appendChild(floor);
+      this.addBox(corridor, -width / 2, 2, centerZ, 0.3, 4, length, '#181818');
+      this.addBox(corridor, width / 2, 2, centerZ, 0.3, 4, length, '#181818');
+      const generatedCorridor = { el: corridor, colliders: this.colliders.slice(colliderStart) };
+      this.corridors.push(generatedCorridor);
+      return generatedCorridor;
+    },
+    connectDoor: function (door) {
+      if (door.connectedRoom) return;
+      const direction = door.side === 'north' ? 1 : -1;
+      const edgeZ = door.room.centerZ + (direction * door.room.depth) / 2;
+      const nextEdgeZ = edgeZ + direction * this.corridorLength;
+      const nextWidth = this.randomInt(16, 22);
+      const nextDepth = this.randomInt(16, 22);
+      const nextCenterZ = nextEdgeZ + (direction * nextDepth) / 2;
+      const corridor = this.createCorridor(edgeZ, nextEdgeZ);
+      const nextRoom = this.createRoom(nextCenterZ, nextWidth, nextDepth);
+      const oppositeSide = door.side === 'north' ? 'south' : 'north';
+      const entryDoor = nextRoom.doors[oppositeSide];
+      door.connectedRoom = nextRoom;
+      door.corridor = corridor;
+      entryDoor.connectedRoom = door.room;
+      entryDoor.corridor = corridor;
+      door.room.connections[door.side] = nextRoom;
+      nextRoom.connections[oppositeSide] = door.room;
+      this.pendingTransition = {
+        room: nextRoom,
+        entryDoor,
+        sourceDoor: door,
+      };
+    },
+    openDoor: function (door) {
+      door.open = true;
+      const colliderIndex = this.colliders.indexOf(door.collider);
+      if (colliderIndex !== -1) this.colliders.splice(colliderIndex, 1);
+      const angle = door.side === 'north' ? -90 : 90;
+      door.pivot.setAttribute('animation__open', {
+        property: 'rotation',
+        to: `0 ${angle} 0`,
+        dur: 700,
+        easing: 'easeOutCubic',
+      });
+      this.connectDoor(door);
+      const transition = this.pendingTransition;
+      if (transition && transition.entryDoor === door) this.cleanupPreviousRooms(transition);
+    },
+    tryOpenNearest: function (holder) {
+      holder.object3D.updateMatrixWorld(true);
+      const origin = holder.object3D.getWorldPosition(new THREE.Vector3());
+      let nearest = null;
+      let nearestDistance = 2.5;
+      this.doors.forEach((door) => {
+        if (door.open) return;
+        const distance = origin.distanceTo(door.center);
+        if (distance < nearestDistance) {
+          nearest = door;
+          nearestDistance = distance;
+        }
+      });
+      if (!nearest) return false;
+      this.openDoor(nearest);
+      return true;
+    },
+    randomSpot: function (room, occupied, clearance) {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const x = (Math.random() - 0.5) * (room.width - 4);
+        const z = room.centerZ + (Math.random() - 0.5) * (room.depth - 4);
+        const nearDoor = Math.abs(x) < 2 && Math.abs(Math.abs(z - room.centerZ) - room.depth / 2) < 2.5;
+        const nearStart = room.id === 1 && Math.hypot(x, z - 2) < 3;
+        const crowded = occupied.some((item) => Math.hypot(x - item.x, z - item.z) < clearance + item.radius);
+        if (!nearDoor && !nearStart && !crowded && !this.isBlocked(x, z, clearance)) return { x, z };
+      }
+      return { x: 0, z: room.centerZ };
+    },
+    spawnRoomContents: function (room) {
+      const occupied = [];
+      const boxCount = this.randomInt(4, 8);
+      const boxColors = ['#4a321f', '#3b2718', '#3d3d3d', '#514a40'];
+      for (let i = 0; i < boxCount; i++) {
+        const width = 0.8 + Math.random() * 1.1;
+        const depth = 0.8 + Math.random() * 1.1;
+        const height = 0.7 + Math.random() * 1.4;
+        const spot = this.randomSpot(room, occupied, 1.2);
+        this.addBox(
+          room.el,
+          spot.x,
+          height / 2,
+          spot.z,
+          width,
+          height,
+          depth,
+          boxColors[this.randomInt(0, boxColors.length - 1)],
+        );
+        occupied.push({ x: spot.x, z: spot.z, radius: Math.max(width, depth) / 2 });
+      }
+
+      const candleCount = this.randomInt(3, 6);
+      for (let i = 0; i < candleCount; i++) {
+        const spot = this.randomSpot(room, occupied, 0.8);
+        this.createCandle(room.el, spot.x, spot.z);
+        occupied.push({ x: spot.x, z: spot.z, radius: 0.35 });
+      }
+    },
+    createCandle: function (parent, x, z) {
+      const candle = document.createElement('a-entity');
+      candle.classList.add('candle');
+      candle.setAttribute('position', `${x} 0 ${z}`);
+      candle.innerHTML = `
+    <a-cylinder position="0 0.28 0" radius="0.1" height="0.56" color="#c9bea3"></a-cylinder>
+    <a-cylinder position="0 0.58 0" radius="0.012" height="0.08" color="#282521"></a-cylinder>
+    <a-sphere class="candle-flame" position="0 0.68 0" radius="0.07" color="#ff941f"
+      material="emissive: #ff7b00; emissiveIntensity: 2" visible="false"></a-sphere>
+    <a-light class="candle-glow" type="point" color="#ff9b42" intensity="0" distance="8"
+      position="0 0.72 0"></a-light>`;
+      parent.appendChild(candle);
+    },
+    spawnEnemy: function (room) {
+      const spot = this.randomSpot(room, [], 2);
+      const enemy = document.createElement('a-entity');
+      enemy.classList.add('enemy');
+      enemy.setAttribute('position', `${spot.x} 0 ${spot.z}`);
+      enemy.innerHTML = `
+    <a-cylinder position="0 1 0" radius="0.35" height="2" color="#111111"></a-cylinder>
+    <a-sphere position="0 2.15 0" radius="0.25" color="#1a1a1a"></a-sphere>
+    <a-sphere position="-0.08 2.2 0.22" radius="0.03" color="#ff0000"
+      material="emissive: #ff0000; emissiveIntensity: 3"></a-sphere>
+    <a-sphere position="0.08 2.2 0.22" radius="0.03" color="#ff0000"
+      material="emissive: #ff0000; emissiveIntensity: 3"></a-sphere>
+    <a-light type="point" color="#ff0000" intensity="1.5" distance="7" position="0 1.8 0.3"></a-light>`;
+      room.el.appendChild(enemy);
+      enemy.setAttribute('killer-ai', '');
+    },
+  });
+
+  scene.setAttribute('dungeon-system', '');
   const leftHand = document.querySelector('#left-hand');
   if (leftHand) leftHand.setAttribute('weapon-system', '');
   scene.setAttribute('candle-system', '');

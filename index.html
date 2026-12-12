@@ -6,132 +6,15 @@
     <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
   </head>
   <body>
-    <a-scene background="color: #05050a" fog="type: exponential; color: #05050a; density: 0.08">
+    <a-scene background="color: #05050a" fog="type: exponential; color: #05050a; density: 0.045">
       <!-- Nagyon gyenge háttérfény -->
-      <a-light type="ambient" color="#22223b" intensity="0.35"></a-light>
-
-      <!-- Padló és falak -->
-      <a-plane position="0 0 0" rotation="-90 0 0" width="24" height="24" color="#222222"></a-plane>
-      <a-box position="0 2 -12" width="24" height="4" depth="0.5" color="#181818"></a-box>
-      <a-box position="0 2 12" width="24" height="4" depth="0.5" color="#181818"></a-box>
-      <a-box position="-12 2 0" rotation="0 90 0" width="24" height="4" depth="0.5" color="#181818"></a-box>
-      <a-box position="12 2 0" rotation="0 90 0" width="24" height="4" depth="0.5" color="#181818"></a-box>
-
-      <!-- Fedezékek (ládák és szekrények) -->
-      <a-box class="cover" position="-2 0.55 -3" width="2.2" height="1.1" depth="1" color="#4a321f"></a-box>
-      <a-box class="cover" position="3 1.2 -5" width="1.2" height="2.4" depth="2" color="#3b2718"></a-box>
-      <a-box class="cover" position="0 0.5 -7" width="3" height="1.0" depth="1.2" color="#3d3d3d"></a-box>
-
-      <a-entity class="candle" position="-8 0 0">
-        <a-cylinder position="0 0.28 0" radius="0.1" height="0.56" color="#c9bea3"></a-cylinder>
-        <a-cylinder position="0 0.58 0" radius="0.012" height="0.08" color="#282521"></a-cylinder>
-        <a-sphere
-          class="candle-flame"
-          position="0 0.68 0"
-          radius="0.07"
-          color="#ff941f"
-          material="emissive: #ff7b00; emissiveIntensity: 2"
-          visible="false"
-        ></a-sphere>
-        <a-light
-          class="candle-glow"
-          type="point"
-          color="#ff9b42"
-          intensity="0"
-          distance="8"
-          position="0 0.72 0"
-        ></a-light>
-      </a-entity>
-      <a-entity class="candle" position="8 0 0">
-        <a-cylinder position="0 0.28 0" radius="0.1" height="0.56" color="#c9bea3"></a-cylinder>
-        <a-cylinder position="0 0.58 0" radius="0.012" height="0.08" color="#282521"></a-cylinder>
-        <a-sphere
-          class="candle-flame"
-          position="0 0.68 0"
-          radius="0.07"
-          color="#ff941f"
-          material="emissive: #ff7b00; emissiveIntensity: 2"
-          visible="false"
-        ></a-sphere>
-        <a-light
-          class="candle-glow"
-          type="point"
-          color="#ff9b42"
-          intensity="0"
-          distance="8"
-          position="0 0.72 0"
-        ></a-light>
-      </a-entity>
-      <a-entity class="candle" position="0 0 -10">
-        <a-cylinder position="0 0.28 0" radius="0.1" height="0.56" color="#c9bea3"></a-cylinder>
-        <a-cylinder position="0 0.58 0" radius="0.012" height="0.08" color="#282521"></a-cylinder>
-        <a-sphere
-          class="candle-flame"
-          position="0 0.68 0"
-          radius="0.07"
-          color="#ff941f"
-          material="emissive: #ff7b00; emissiveIntensity: 2"
-          visible="false"
-        ></a-sphere>
-        <a-light
-          class="candle-glow"
-          type="point"
-          color="#ff9b42"
-          intensity="0"
-          distance="8"
-          position="0 0.72 0"
-        ></a-light>
-      </a-entity>
-      <a-entity class="candle" position="0 0 9">
-        <a-cylinder position="0 0.28 0" radius="0.1" height="0.56" color="#c9bea3"></a-cylinder>
-        <a-cylinder position="0 0.58 0" radius="0.012" height="0.08" color="#282521"></a-cylinder>
-        <a-sphere
-          class="candle-flame"
-          position="0 0.68 0"
-          radius="0.07"
-          color="#ff941f"
-          material="emissive: #ff7b00; emissiveIntensity: 2"
-          visible="false"
-        ></a-sphere>
-        <a-light
-          class="candle-glow"
-          type="point"
-          color="#ff9b42"
-          intensity="0"
-          distance="8"
-          position="0 0.72 0"
-        ></a-light>
-      </a-entity>
-
-      <!-- Járőröző gyilkos -->
-      <a-box id="killer" position="-6 0 -8" width="0.01" height="0.01" depth="0.01" opacity="0" killer-ai>
-        <a-cylinder position="0 1.0 0" radius="0.35" height="2.0" color="#111111"></a-cylinder>
-        <a-sphere position="0 2.15 0" radius="0.25" color="#1a1a1a"></a-sphere>
-        <a-sphere
-          position="-0.08 2.2 0.22"
-          radius="0.03"
-          color="#ff0000"
-          material="emissive: #ff0000; emissiveIntensity: 3"
-        ></a-sphere>
-        <a-sphere
-          position="0.08 2.2 0.22"
-          radius="0.03"
-          color="#ff0000"
-          material="emissive: #ff0000; emissiveIntensity: 3"
-        ></a-sphere>
-        <a-light type="point" color="#ff0000" intensity="1.5" distance="7" position="0 1.8 0.3"></a-light>
-      </a-box>
+      <a-light type="ambient" color="#41404a" intensity="0.5"></a-light>
+      <a-entity id="generated-world"></a-entity>
 
       <!-- JÁTÉKOS RIG: Fej, bal kéz és jobb kéz (zseblámpával) -->
       <a-box id="rig" position="0 0 2" width="0.01" height="0.01" depth="0.01" opacity="0" vr-movement>
         <!-- Fej / Kamera (MacBookon WASD-vel és C-vel is működik) -->
-        <a-camera
-          id="player-head"
-          position="0 1.6 0"
-          wasd-controls="acceleration: 20"
-          look-controls="pointerLockEnabled: true"
-          crouch-control
-        >
+        <a-camera id="player-head" position="0 1.6 0" look-controls="pointerLockEnabled: true" crouch-control>
           <a-entity id="desktop-light-target" position="0 0 -1"></a-entity>
           <a-entity
             id="desktop-aim-reticle"
@@ -145,10 +28,10 @@
             type="spot"
             target="#desktop-light-target"
             color="#ffffff"
-            intensity="8.0"
-            distance="30"
-            angle="38"
-            penumbra="0.5"
+            intensity="16.0"
+            distance="36"
+            angle="55"
+            penumbra="0.8"
           ></a-light>
         </a-camera>
 
@@ -196,10 +79,10 @@
             id="vr-flashlight"
             type="spot"
             color="#ffffff"
-            intensity="10.0"
-            distance="30"
-            angle="35"
-            penumbra="0.5"
+            intensity="18.0"
+            distance="36"
+            angle="55"
+            penumbra="0.8"
             position="0 0 -0.14"
           ></a-light>
         </a-box>
