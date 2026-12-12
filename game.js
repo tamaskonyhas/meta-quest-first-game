@@ -95,11 +95,8 @@ window.addEventListener('load', function () {
       const deltaX = (direction.x * forward + right.x * horizontal) * speed * dt;
       const deltaZ = (direction.z * forward + right.z * horizontal) * speed * dt;
       const world = this.el.sceneEl.components['dungeon-system'];
-      if (world) {
-        world.movePlayer(this.el.object3D.position, deltaX, deltaZ, 0.35);
-      } else {
-        this.el.object3D.position.add(new THREE.Vector3(deltaX, 0, deltaZ));
-      }
+      if (!world) return;
+      world.movePlayer(this.el.object3D.position, deltaX, deltaZ, 0.45);
     },
   });
 
@@ -559,17 +556,36 @@ window.addEventListener('load', function () {
       });
     },
     movePlayer: function (position, deltaX, deltaZ, radius) {
-      const nextX = position.x + deltaX;
-      if (!this.isBlocked(nextX, position.z, radius)) position.x = nextX;
-      const nextZ = position.z + deltaZ;
-      if (!this.isBlocked(position.x, nextZ, radius)) position.z = nextZ;
+      const stepCount = Math.max(1, Math.ceil(Math.hypot(deltaX, deltaZ) / 0.1));
+      const stepX = deltaX / stepCount;
+      const stepZ = deltaZ / stepCount;
+      for (let step = 0; step < stepCount; step++) {
+        let moved = false;
+        const nextX = position.x + stepX;
+        if (!this.isBlocked(nextX, position.z, radius)) {
+          position.x = nextX;
+          moved = true;
+        }
+        const nextZ = position.z + stepZ;
+        if (!this.isBlocked(position.x, nextZ, radius)) {
+          position.z = nextZ;
+          moved = true;
+        }
+        if (!moved) break;
+      }
     },
     cleanupPreviousRooms: function (transition) {
+      const retainedCorridor = transition.corridor;
       this.closeDoor(transition.sourceDoor);
+      retainedCorridor.el.appendChild(transition.sourceDoor.pivot);
+      transition.sourceDoor.connectedRoom = null;
+      transition.sourceDoor.corridor = retainedCorridor;
       this.rooms.forEach((room) => {
         if (room !== transition.room) room.el.remove();
       });
-      this.corridors.forEach((corridor) => corridor.el.remove());
+      this.corridors.forEach((corridor) => {
+        if (corridor !== retainedCorridor) corridor.el.remove();
+      });
 
       const currentDoors = Object.values(transition.room.doors);
       currentDoors.forEach((door) => {
@@ -578,10 +594,14 @@ window.addEventListener('load', function () {
       });
       transition.room.connections = {};
       this.rooms = [transition.room];
-      this.corridors = [];
+      this.corridors = [retainedCorridor];
       this.doors = currentDoors;
       const openDoorColliders = new Set(currentDoors.filter((door) => door.open).map((door) => door.collider));
-      this.colliders = transition.room.colliders.filter((collider) => !openDoorColliders.has(collider));
+      this.colliders = [
+        ...transition.room.colliders.filter((collider) => !openDoorColliders.has(collider)),
+        ...retainedCorridor.colliders,
+        transition.sourceDoor.collider,
+      ];
       this.currentRoom = transition.room;
       this.pendingTransition = null;
 
@@ -740,6 +760,7 @@ window.addEventListener('load', function () {
         room: nextRoom,
         entryDoor,
         sourceDoor: door,
+        corridor,
       };
     },
     openDoor: function (door) {
