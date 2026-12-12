@@ -23,7 +23,7 @@
       <a-box class="cover" position="0 0.5 -7" width="3" height="1.0" depth="1.2" color="#3d3d3d"></a-box>
 
       <!-- Járőröző gyilkos -->
-      <a-box id="killer" position="-6 0 -8" width="0.01" height="0.01" depth="0.01" opacity="0">
+      <a-box id="killer" position="-6 0 -8" width="0.01" height="0.01" depth="0.01" opacity="0" killer-ai>
         <a-cylinder position="0 1.0 0" radius="0.35" height="2.0" color="#111111"></a-cylinder>
         <a-sphere position="0 2.15 0" radius="0.25" color="#1a1a1a"></a-sphere>
         <a-sphere
@@ -44,16 +44,24 @@
       <!-- JÁTÉKOS RIG: Fej, bal kéz és jobb kéz (zseblámpával) -->
       <a-box id="rig" position="0 0 2" width="0.01" height="0.01" depth="0.01" opacity="0" vr-movement>
         <!-- Fej / Kamera (MacBookon WASD-vel és C-vel is működik) -->
-        <a-camera id="player-head" position="0 1.6 0" wasd-controls="acceleration: 20" crouch-control>
+        <a-camera
+          id="player-head"
+          position="0 1.6 0"
+          wasd-controls="acceleration: 20"
+          look-controls="pointerLockEnabled: true"
+          crouch-control
+        >
+          <a-entity id="desktop-light-target" position="0 0 -1"></a-entity>
           <!-- Tartalék fény laptopos nézethez, ami VR-ba lépve kikapcsol -->
           <a-light
             id="desktop-light"
             type="spot"
-            color="#fff5e0"
-            intensity="2.5"
-            distance="16"
-            angle="28"
-            penumbra="0.4"
+            target="#desktop-light-target"
+            color="#ffffff"
+            intensity="8.0"
+            distance="30"
+            angle="38"
+            penumbra="0.5"
           ></a-light>
         </a-camera>
 
@@ -86,11 +94,11 @@
           <a-light
             id="vr-flashlight"
             type="spot"
-            color="#fff5e0"
-            intensity="4.0"
-            distance="18"
-            angle="26"
-            penumbra="0.4"
+            color="#ffffff"
+            intensity="10.0"
+            distance="30"
+            angle="35"
+            penumbra="0.5"
             position="0 0 -0.14"
           ></a-light>
         </a-box>
@@ -120,10 +128,9 @@
 
             const toggle = () => {
               this.isOn = !this.isOn;
-              const newIntensity = this.isOn ? 4.0 : 0;
-              if (this.vrLight) this.vrLight.setAttribute('intensity', newIntensity);
+              if (this.vrLight) this.vrLight.setAttribute('intensity', this.isOn ? 10.0 : 0);
               if (desktopLight && !scene.is('vr-mode')) {
-                desktopLight.setAttribute('intensity', this.isOn ? 2.5 : 0);
+                desktopLight.setAttribute('intensity', this.isOn ? 8.0 : 0);
               }
             };
 
@@ -161,7 +168,155 @@
             const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
 
             this.el.object3D.position.addScaledVector(direction, this.axis[1] * speed * dt);
-            this.el.object3D.position.addScaledVector(right, -this.axis[0] * speed * dt);
+            this.el.object3D.position.addScaledVector(right, this.axis[0] * speed * dt);
+          },
+        });
+
+        AFRAME.registerComponent('rock-system', {
+          init: function () {
+            this.stones = [];
+            this.heldStone = null;
+            this.holder = null;
+            this.camera = document.querySelector('#player-head');
+            this.rightHand = document.querySelector('#right-hand');
+            this.spawnStones(12);
+
+            this.onKeyDown = (event) => {
+              if (event.code !== 'KeyE' || event.repeat || scene.is('vr-mode')) return;
+              event.preventDefault();
+              if (this.heldStone) this.throwHeldStone();
+              else this.pickUpNearest(this.camera, 2.7);
+            };
+            this.onGrab = () => this.pickUpNearest(this.rightHand, 0.8);
+            this.onRelease = () => {
+              if (this.holder === this.rightHand) this.throwHeldStone();
+            };
+
+            window.addEventListener('keydown', this.onKeyDown);
+            this.rightHand.addEventListener('gripdown', this.onGrab);
+            this.rightHand.addEventListener('gripup', this.onRelease);
+            this.rightHand.addEventListener('pinchstarted', this.onGrab);
+            this.rightHand.addEventListener('pinchended', this.onRelease);
+          },
+          remove: function () {
+            window.removeEventListener('keydown', this.onKeyDown);
+            this.rightHand.removeEventListener('gripdown', this.onGrab);
+            this.rightHand.removeEventListener('gripup', this.onRelease);
+            this.rightHand.removeEventListener('pinchstarted', this.onGrab);
+            this.rightHand.removeEventListener('pinchended', this.onRelease);
+          },
+          spawnStones: function (count) {
+            const covers = [
+              { x: -2, z: -3, halfX: 1.6, halfZ: 0.9 },
+              { x: 3, z: -5, halfX: 0.9, halfZ: 1.5 },
+              { x: 0, z: -7, halfX: 2.0, halfZ: 0.9 },
+            ];
+            const colors = ['#716b60', '#817a6e', '#5f625e', '#918777'];
+
+            for (let i = 0; i < count; i++) {
+              let position = null;
+              for (let attempt = 0; attempt < 100; attempt++) {
+                const x = Math.random() * 18 - 9;
+                const z = Math.random() * 18 - 9;
+                const nearStart = Math.hypot(x, z - 2) < 2.2;
+                const nearKiller = Math.hypot(x + 6, z + 8) < 2.2;
+                const insideCover = covers.some(
+                  (cover) => Math.abs(x - cover.x) < cover.halfX + 0.45 && Math.abs(z - cover.z) < cover.halfZ + 0.45,
+                );
+                const crowded = this.stones.some(
+                  (stone) => stone.el.object3D.position.distanceTo(new THREE.Vector3(x, 0, z)) < 1.1,
+                );
+                if (!nearStart && !nearKiller && !insideCover && !crowded) {
+                  position = new THREE.Vector3(x, 0.17, z);
+                  break;
+                }
+              }
+              if (!position) continue;
+
+              const element = document.createElement('a-icosahedron');
+              element.setAttribute('radius', '0.17');
+              element.setAttribute('detail', '1');
+              element.setAttribute('color', colors[Math.floor(Math.random() * colors.length)]);
+              element.setAttribute('material', 'roughness: 1; metalness: 0');
+              element.setAttribute('position', `${position.x} ${position.y} ${position.z}`);
+              this.el.appendChild(element);
+              this.stones.push({ el: element, velocity: new THREE.Vector3(), flying: false });
+            }
+          },
+          getWorldPosition: function (entity) {
+            entity.object3D.updateMatrixWorld(true);
+            return entity.object3D.getWorldPosition(new THREE.Vector3());
+          },
+          pickUpNearest: function (holder, maxDistance) {
+            if (this.heldStone) return;
+            const origin = this.getWorldPosition(holder);
+            let nearestStone = null;
+            let nearestDistance = maxDistance;
+
+            this.stones.forEach((stone) => {
+              if (stone.flying) return;
+              const distance = this.getWorldPosition(stone.el).distanceTo(origin);
+              if (distance < nearestDistance) {
+                nearestStone = stone;
+                nearestDistance = distance;
+              }
+            });
+
+            if (!nearestStone) return;
+            this.heldStone = nearestStone;
+            this.holder = holder;
+          },
+          throwHeldStone: function () {
+            if (!this.heldStone || !this.holder) return;
+            const stone = this.heldStone;
+            const holder = this.holder;
+            const direction = new THREE.Vector3(0, 0, -1);
+            holder.object3D.updateMatrixWorld(true);
+            if (holder === this.camera) {
+              holder.object3D.getWorldDirection(direction);
+            } else {
+              direction.applyQuaternion(holder.object3D.getWorldQuaternion(new THREE.Quaternion())).normalize();
+            }
+
+            stone.velocity.copy(direction).multiplyScalar(7);
+            stone.velocity.y += 2.4;
+            stone.flying = true;
+            this.heldStone = null;
+            this.holder = null;
+          },
+          tick: function (time, timeDelta) {
+            const dt = Math.min(timeDelta / 1000, 0.05);
+            this.stones.forEach((stone) => {
+              const object = stone.el.object3D;
+              if (stone === this.heldStone && this.holder) {
+                this.holder.object3D.updateMatrixWorld(true);
+                const offset =
+                  this.holder === this.camera
+                    ? new THREE.Vector3(0.28, -0.22, -0.6)
+                    : new THREE.Vector3(0, -0.08, -0.18);
+                object.position.copy(this.holder.object3D.localToWorld(offset));
+                return;
+              }
+              if (!stone.flying) return;
+
+              stone.velocity.y -= 9.8 * dt;
+              object.position.addScaledVector(stone.velocity, dt);
+              if (Math.abs(object.position.x) > 11.3) {
+                object.position.x = Math.sign(object.position.x) * 11.3;
+                stone.velocity.x *= -0.45;
+              }
+              if (Math.abs(object.position.z) > 11.3) {
+                object.position.z = Math.sign(object.position.z) * 11.3;
+                stone.velocity.z *= -0.45;
+              }
+
+              if (object.position.y <= 0.17) {
+                object.position.y = 0.17;
+                stone.velocity.set(0, 0, 0);
+                stone.flying = false;
+                this.el.emit('rock-landed', { position: object.position.clone() }, false);
+              }
+            });
           },
         });
 
@@ -192,10 +347,23 @@
             this.raycaster = new THREE.Raycaster();
             this.head = document.querySelector('#player-head');
             this.chasing = false;
+            this.investigationTarget = null;
+            this.investigationTime = 0;
+            this.onRockLanded = (event) => {
+              const position = event.detail.position;
+              this.investigationTarget = new THREE.Vector3(position.x, 0, position.z);
+              this.investigationTime = 7;
+            };
+            this.el.sceneEl.addEventListener('rock-landed', this.onRockLanded);
+          },
+          remove: function () {
+            this.el.sceneEl.removeEventListener('rock-landed', this.onRockLanded);
           },
           tick: function (time, timeDelta) {
             if (!this.head) return;
             const dt = timeDelta / 1000;
+            this.investigationTime = Math.max(0, this.investigationTime - dt);
+            if (this.investigationTime === 0) this.investigationTarget = null;
             const killerPos = this.el.object3D.position;
             const headWorldPos = new THREE.Vector3();
             this.head.object3D.getWorldPosition(headWorldPos);
@@ -208,23 +376,23 @@
             this.raycaster.set(eyePos, dir);
             const covers = Array.from(document.querySelectorAll('.cover')).map((el) => el.object3D);
             const intersects = this.raycaster.intersectObjects(covers, true);
+            const playerVisible =
+              distToPlayer < 10 && (intersects.length === 0 || intersects[0].distance > distToPlayer);
+            const investigating = this.investigationTime > 0 && this.investigationTarget !== null;
+            this.chasing = !investigating && playerVisible;
 
-            if (distToPlayer < 10 && (intersects.length === 0 || intersects[0].distance > distToPlayer)) {
-              this.chasing = true;
-            } else if (intersects.length > 0 && intersects[0].distance < distToPlayer) {
-              this.chasing = false;
-            }
-
-            let targetPos = this.chasing
-              ? new THREE.Vector3(headWorldPos.x, 0, headWorldPos.z)
-              : this.waypoints[this.currentTarget];
+            const targetPos = investigating
+              ? this.investigationTarget
+              : this.chasing
+                ? new THREE.Vector3(headWorldPos.x, 0, headWorldPos.z)
+                : this.waypoints[this.currentTarget];
 
             const moveDir = new THREE.Vector3().subVectors(targetPos, killerPos);
             const dist = moveDir.length();
 
-            if (!this.chasing && dist < 0.4) {
+            if (!this.chasing && !investigating && dist < 0.4) {
               this.currentTarget = (this.currentTarget + 1) % this.waypoints.length;
-            } else {
+            } else if (dist > 0.05) {
               moveDir.normalize();
               const speed = this.chasing ? 2.6 : 1.4;
               killerPos.addScaledVector(moveDir, speed * dt);
@@ -237,6 +405,10 @@
             }
           },
         });
+
+        const killer = document.querySelector('#killer');
+        if (killer) killer.setAttribute('killer-ai', '');
+        scene.setAttribute('rock-system', '');
       });
     </script>
   </body>
