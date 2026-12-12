@@ -52,6 +52,12 @@
           crouch-control
         >
           <a-entity id="desktop-light-target" position="0 0 -1"></a-entity>
+          <a-entity
+            id="desktop-aim-reticle"
+            position="0 0 -2"
+            geometry="primitive: ring; radiusInner: 0.008; radiusOuter: 0.014"
+            material="shader: flat; color: #ffb347; side: double"
+          ></a-entity>
           <!-- Tartalék fény laptopos nézethez, ami VR-ba lépve kikapcsol -->
           <a-light
             id="desktop-light"
@@ -74,7 +80,19 @@
           opacity="0"
           meta-touch-controls="hand: left"
           hand-tracking-controls="hand: left"
-        ></a-box>
+        >
+          <a-box position="0 -0.015 -0.1" width="0.065" height="0.055" depth="0.18" color="#33383d"></a-box>
+          <a-box position="0 -0.055 -0.055" width="0.04" height="0.12" depth="0.065" color="#24282c"></a-box>
+          <a-cylinder rotation="90 0 0" position="0 0 -0.2" radius="0.018" height="0.12" color="#8d969b"></a-cylinder>
+          <a-light
+            id="weapon-muzzle-flash"
+            type="point"
+            color="#ffb347"
+            intensity="0"
+            distance="2"
+            position="0 0 -0.27"
+          ></a-light>
+        </a-box>
 
         <!-- Jobb kontroller + 3D zseblámpa -->
         <a-box
@@ -111,13 +129,16 @@
 
         const scene = document.querySelector('a-scene');
         const desktopLight = document.querySelector('#desktop-light');
+        const desktopReticle = document.querySelector('#desktop-aim-reticle');
 
         // VR-ba belépve kikapcsoljuk a laptopos fejfényt, hogy csak a kézi zseblámpa világítson
         scene.addEventListener('enter-vr', () => {
           if (desktopLight) desktopLight.setAttribute('intensity', 0);
+          if (desktopReticle) desktopReticle.setAttribute('visible', false);
         });
         scene.addEventListener('exit-vr', () => {
           if (desktopLight) desktopLight.setAttribute('intensity', 2.5);
+          if (desktopReticle) desktopReticle.setAttribute('visible', true);
         });
 
         // Zseblámpa ki/be kapcsolása (Quest ravasz / A gomb + laptopon F gomb)
@@ -334,6 +355,88 @@
           },
         });
 
+        AFRAME.registerComponent('weapon-system', {
+          init: function () {
+            this.camera = document.querySelector('#player-head');
+            this.killer = document.querySelector('#killer');
+            this.muzzle = document.querySelector('#weapon-muzzle-flash');
+            this.cooldown = false;
+
+            this.onTrigger = () => this.fire(this.el);
+            this.onDesktopFire = (event) => {
+              if (!scene.is('vr-mode') && event.button === 0) this.fire(this.camera);
+            };
+            this.onKeyDown = (event) => {
+              if (event.code === 'Space' && !event.repeat && !scene.is('vr-mode')) {
+                event.preventDefault();
+                this.fire(this.camera);
+              }
+            };
+
+            this.el.addEventListener('triggerdown', this.onTrigger);
+            this.el.addEventListener('pinchstarted', this.onTrigger);
+            document.addEventListener('mousedown', this.onDesktopFire, true);
+            window.addEventListener('keydown', this.onKeyDown);
+          },
+          remove: function () {
+            this.el.removeEventListener('triggerdown', this.onTrigger);
+            this.el.removeEventListener('pinchstarted', this.onTrigger);
+            document.removeEventListener('mousedown', this.onDesktopFire, true);
+            window.removeEventListener('keydown', this.onKeyDown);
+          },
+          fire: function (source) {
+            if (this.cooldown || !source || !this.killer) return;
+            this.cooldown = true;
+            window.setTimeout(() => {
+              this.cooldown = false;
+            }, 300);
+            if (this.muzzle) {
+              this.muzzle.setAttribute('intensity', 2.5);
+              window.setTimeout(() => this.muzzle.setAttribute('intensity', 0), 65);
+            }
+
+            source.object3D.updateMatrixWorld(true);
+            const origin = source.object3D.getWorldPosition(new THREE.Vector3());
+            const direction = new THREE.Vector3();
+            if (source === this.camera) {
+              source.object3D.getWorldDirection(direction);
+            } else {
+              direction
+                .set(0, 0, -1)
+                .applyQuaternion(source.object3D.getWorldQuaternion(new THREE.Quaternion()))
+                .normalize();
+            }
+
+            const raycaster = new THREE.Raycaster(origin, direction, 0, 40);
+            const enemyHits = raycaster.intersectObject(this.killer.object3D, true);
+            const covers = Array.from(document.querySelectorAll('.cover')).map((element) => element.object3D);
+            const coverHits = raycaster.intersectObjects(covers, true);
+            const enemyHit = enemyHits[0];
+            const coverHit = coverHits[0];
+            const canHitEnemy = enemyHit && (!coverHit || enemyHit.distance < coverHit.distance);
+            const impactPoint = canHitEnemy
+              ? enemyHit.point
+              : coverHit
+                ? coverHit.point
+                : origin.clone().addScaledVector(direction, 30);
+
+            const tracer = document.createElement('a-entity');
+            tracer.setAttribute('line', {
+              start: `${origin.x} ${origin.y} ${origin.z}`,
+              end: `${impactPoint.x} ${impactPoint.y} ${impactPoint.z}`,
+              color: '#ffb347',
+              opacity: 0.9,
+            });
+            this.el.sceneEl.appendChild(tracer);
+            window.setTimeout(() => tracer.remove(), 100);
+
+            if (canHitEnemy) {
+              const enemyAI = this.killer.components['killer-ai'];
+              if (enemyAI) enemyAI.takeHit();
+            }
+          },
+        });
+
         // Gyilkos mesterséges intelligencia
         AFRAME.registerComponent('killer-ai', {
           init: function () {
@@ -347,6 +450,8 @@
             this.raycaster = new THREE.Raycaster();
             this.head = document.querySelector('#player-head');
             this.chasing = false;
+            this.alive = true;
+            this.spawnPosition = new THREE.Vector3(-6, 0, -8);
             this.investigationTarget = null;
             this.investigationTime = 0;
             this.onRockLanded = (event) => {
@@ -358,9 +463,26 @@
           },
           remove: function () {
             this.el.sceneEl.removeEventListener('rock-landed', this.onRockLanded);
+            if (this.respawnTimer) window.clearTimeout(this.respawnTimer);
+          },
+          takeHit: function () {
+            if (!this.alive) return;
+            this.alive = false;
+            this.investigationTarget = null;
+            this.investigationTime = 0;
+            this.el.setAttribute('visible', false);
+            this.respawnTimer = window.setTimeout(() => {
+              this.el.object3D.position.copy(this.spawnPosition);
+              this.el.object3D.rotation.set(0, 0, 0);
+              this.currentTarget = 0;
+              this.chasing = false;
+              this.alive = true;
+              this.el.setAttribute('visible', true);
+              this.respawnTimer = null;
+            }, 3000);
           },
           tick: function (time, timeDelta) {
-            if (!this.head) return;
+            if (!this.head || !this.alive) return;
             const dt = timeDelta / 1000;
             this.investigationTime = Math.max(0, this.investigationTime - dt);
             if (this.investigationTime === 0) this.investigationTarget = null;
@@ -408,6 +530,8 @@
 
         const killer = document.querySelector('#killer');
         if (killer) killer.setAttribute('killer-ai', '');
+        const leftHand = document.querySelector('#left-hand');
+        if (leftHand) leftHand.setAttribute('weapon-system', '');
         scene.setAttribute('rock-system', '');
       });
     </script>
