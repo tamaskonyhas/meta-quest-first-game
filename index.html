@@ -1,0 +1,151 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>VR Bújócskázós Horror</title>
+    <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+  </head>
+  <body>
+    <a-scene background="color: #05050a" fog="type: exponential; color: #05050a; density: 0.08">
+      <!-- Nagyon gyenge háttérfény, hogy érezd a zseblámpa hatását -->
+      <a-light type="ambient" color="#22223b" intensity="0.35"></a-light>
+
+      <!-- Padló és falak -->
+      <a-plane position="0 0 0" rotation="-90 0 0" width="24" height="24" color="#222222"></a-plane>
+      <a-box position="0 2 -12" width="24" height="4" depth="0.5" color="#181818"></a-box>
+      <a-box position="0 2 12" width="24" height="4" depth="0.5" color="#181818"></a-box>
+      <a-box position="-12 2 0" rotation="0 90 0" width="24" height="4" depth="0.5" color="#181818"></a-box>
+      <a-box position="12 2 0" rotation="0 90 0" width="24" height="4" depth="0.5" color="#181818"></a-box>
+
+      <!-- Fedezékek (ládák és szekrények) -->
+      <a-box class="cover" position="-2 0.55 -3" width="2.2" height="1.1" depth="1" color="#4a321f"></a-box>
+      <a-box class="cover" position="3 1.2 -5" width="1.2" height="2.4" depth="2" color="#3b2718"></a-box>
+      <a-box class="cover" position="0 0.5 -7" width="3" height="1.0" depth="1.2" color="#3d3d3d"></a-box>
+
+      <!-- Járőröző gyilkos -->
+      <a-box id="killer" position="-6 0 -8" width="0.01" height="0.01" depth="0.01" opacity="0" killer-ai>
+        <a-cylinder position="0 1.0 0" radius="0.35" height="2.0" color="#111111"></a-cylinder>
+        <a-sphere position="0 2.15 0" radius="0.25" color="#1a1a1a"></a-sphere>
+        <a-sphere
+          position="-0.08 2.2 0.22"
+          radius="0.03"
+          color="#ff0000"
+          material="emissive: #ff0000; emissiveIntensity: 3"
+        ></a-sphere>
+        <a-sphere
+          position="0.08 2.2 0.22"
+          radius="0.03"
+          color="#ff0000"
+          material="emissive: #ff0000; emissiveIntensity: 3"
+        ></a-sphere>
+        <a-light type="point" color="#ff0000" intensity="1.5" distance="7" position="0 1.8 0.3"></a-light>
+      </a-box>
+
+      <!-- Játékos, guggolás (C gomb) és kapcsolható zseblámpa (F gomb) -->
+      <a-camera id="player-head" position="0 1.6 2" wasd-controls="acceleration: 20" flashlight-toggle crouch-control>
+        <a-light
+          id="flashlight"
+          type="spot"
+          color="#fff5e0"
+          intensity="3.5"
+          distance="18"
+          angle="28"
+          penumbra="0.4"
+        ></a-light>
+      </a-camera>
+    </a-scene>
+
+    <script>
+      window.addEventListener('load', function () {
+        if (typeof AFRAME === 'undefined') return;
+
+        // Zseblámpa kapcsoló (F gomb laptopon)
+        AFRAME.registerComponent('flashlight-toggle', {
+          init: function () {
+            this.isOn = true;
+            this.light = document.querySelector('#flashlight');
+            window.addEventListener('keydown', (e) => {
+              if (e.key.toLowerCase() === 'f') {
+                this.isOn = !this.isOn;
+                this.light.setAttribute('intensity', this.isOn ? 3.5 : 0);
+              }
+            });
+          },
+        });
+
+        // Guggolás szimulálása laptopon (C gomb)
+        AFRAME.registerComponent('crouch-control', {
+          init: function () {
+            this.isCrouching = false;
+            window.addEventListener('keydown', (e) => {
+              if (e.key.toLowerCase() === 'c') {
+                this.isCrouching = !this.isCrouching;
+                const pos = this.el.getAttribute('position');
+                this.el.setAttribute('position', { x: pos.x, y: this.isCrouching ? 0.75 : 1.6, z: pos.z });
+              }
+            });
+          },
+        });
+
+        // Gyilkos mesterséges intelligencia
+        AFRAME.registerComponent('killer-ai', {
+          init: function () {
+            this.waypoints = [
+              new THREE.Vector3(-6, 0, -8),
+              new THREE.Vector3(6, 0, -8),
+              new THREE.Vector3(6, 0, 2),
+              new THREE.Vector3(-6, 0, 2),
+            ];
+            this.currentTarget = 0;
+            this.raycaster = new THREE.Raycaster();
+            this.head = document.querySelector('#player-head');
+            this.chasing = false;
+          },
+          tick: function (time, timeDelta) {
+            if (!this.head) return;
+            const dt = timeDelta / 1000;
+            const killerPos = this.el.object3D.position;
+            const headWorldPos = new THREE.Vector3();
+            this.head.object3D.getWorldPosition(headWorldPos);
+
+            const eyePos = new THREE.Vector3(killerPos.x, 2.1, killerPos.z);
+            const dir = new THREE.Vector3().subVectors(headWorldPos, eyePos);
+            const distToPlayer = dir.length();
+            dir.normalize();
+
+            this.raycaster.set(eyePos, dir);
+            const covers = Array.from(document.querySelectorAll('.cover')).map((el) => el.object3D);
+            const intersects = this.raycaster.intersectObjects(covers, true);
+
+            if (distToPlayer < 10 && (intersects.length === 0 || intersects[0].distance > distToPlayer)) {
+              this.chasing = true;
+            } else if (intersects.length > 0 && intersects[0].distance < distToPlayer) {
+              this.chasing = false;
+            }
+
+            let targetPos = this.chasing
+              ? new THREE.Vector3(headWorldPos.x, 0, headWorldPos.z)
+              : this.waypoints[this.currentTarget];
+
+            const moveDir = new THREE.Vector3().subVectors(targetPos, killerPos);
+            const dist = moveDir.length();
+
+            if (!this.chasing && dist < 0.4) {
+              this.currentTarget = (this.currentTarget + 1) % this.waypoints.length;
+            } else {
+              moveDir.normalize();
+              const speed = this.chasing ? 2.6 : 1.4;
+              killerPos.addScaledVector(moveDir, speed * dt);
+              this.el.object3D.lookAt(targetPos.x, 0, targetPos.z);
+            }
+
+            if (distToPlayer < 1.1) {
+              alert('Elkapott a gyilkos! Próbáld újra!');
+              location.reload();
+            }
+          },
+        });
+      });
+    </script>
+  </body>
+</html>
