@@ -347,6 +347,7 @@ window.addEventListener('load', function () {
         : this.muzzle.object3D.getWorldPosition(new THREE.Vector3());
       const direction = new THREE.Vector3();
       aimObject.getWorldDirection(direction);
+      if (!desktopCamera) direction.negate();
 
       const raycaster = new THREE.Raycaster(origin, direction, 0, 40);
       const enemies = Array.from(document.querySelectorAll('.enemy'));
@@ -681,7 +682,7 @@ window.addEventListener('load', function () {
           wallThickness,
           '#181818',
         );
-        this.addBox(roomElement, 0, 3.5, wallZ, this.doorWidth, 1, wallThickness, '#181818');
+        this.addBox(roomElement, 0, 3.5, wallZ, this.doorWidth, 1, wallThickness, '#181818', false);
         room.doors[side] = this.createDoor(room, side, wallZ);
       });
 
